@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -123,3 +124,31 @@ def verify_manifest(root: Path, entries: list[Entry]) -> VerifyResult:
         if relative not in listed and path.suffix not in SKIP_SUFFIXES:
             result.unlisted.append(relative)
     return result
+
+
+def write_index(db_path: Path, result: BuildResult) -> None:
+    connection = sqlite3.connect(db_path)
+    try:
+        with connection:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS entries ("
+                "path TEXT PRIMARY KEY, size INTEGER NOT NULL, digest TEXT NOT NULL)"
+            )
+            connection.execute("DELETE FROM entries")
+            connection.executemany(
+                "INSERT INTO entries (path, size, digest) VALUES (?, ?, ?)",
+                [(entry.relative_path, entry.size, entry.digest) for entry in result.entries],
+            )
+    finally:
+        connection.close()
+
+
+def read_index(db_path: Path) -> list[Entry]:
+    connection = sqlite3.connect(db_path)
+    try:
+        rows = connection.execute(
+            "SELECT path, size, digest FROM entries ORDER BY path"
+        ).fetchall()
+    finally:
+        connection.close()
+    return [Entry(path, size, digest) for path, size, digest in rows]
